@@ -13,6 +13,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   `tenant_id`, `client_id` and `scope`. See
   [Secret formats](README.md#secret-formats) and the
   [walkthrough](docs/federation-examples.md).
+- Mint secrets take an optional `identity_role_arn`. Portunus assumes it from
+  the federation role session and requests the identity token as it, so the
+  token's `sub` and `principal_tags` are the identity role's rather than the
+  federation role's. It must pass the same account and path checks as
+  `federation_role_arn`. The mint log line gains `identity_role`. See
+  [Identity role](README.md#identity-role).
 
 ## [0.13.0] - 2026-11-18
 
