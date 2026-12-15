@@ -15,7 +15,7 @@ It consists of two main components:
     - Secrets can be stored in three formats (see [Secret formats](#secret-formats)):
       - **Plaintext**: `"sk-1234567890abcdef"` (works with any proxy target)
       - **JSON with target validation**: `{"secret":"sk-1234567890abcdef","host":"api.openai.com"}` (only works with matching proxy target)
-      - **Minted token**: `{"type":"anthropic_wif", ...}`, `{"type":"openai_wif", ...}`, `{"type":"openrouter_wif", ...}`, `{"type":"gcp_wif", ...}` or `{"type":"doubleword_wif", ...}` (no key is stored; Portunus mints a short-lived token per caller)
+      - **Minted token**: `{"type":"anthropic_wif", ...}`, `{"type":"openai_wif", ...}`, `{"type":"openrouter_wif", ...}`, `{"type":"gcp_wif", ...}`, `{"type":"doubleword_wif", ...}` or `{"type":"azure_wif", ...}` (no key is stored; Portunus mints a short-lived token per caller)
   - If successful, Portunus returns the real API key to the Envoy instance
   - The filter swaps the original authorization payload for the real API key (in the header named by the `/authorise` response, or `API_KEY_HEADER` by default), removing the inbound credential headers other than that one, before allowing the request to proceed. Every other header is forwarded untouched, except `x-aisi-tags` (see [Request tags](#request-tags))
   - If any of the above fails, the connection is terminated and an appropriate response is sent to the client
@@ -213,7 +213,7 @@ A secret referenced by a payload is one of:
 |---|---|---|
 | Plaintext | `sk-1234567890abcdef` | Used as the key for any target |
 | Stored key with target check | `{"secret": "sk-...", "host": "api.example.com"}` | Used only when the proxy's target matches `host` |
-| Minted token | `{"type": "anthropic_wif", ...}`, `{"type": "openai_wif", ...}`, `{"type": "openrouter_wif", ...}`, `{"type": "gcp_wif", ...}` or `{"type": "doubleword_wif", ...}` (below) | No key is stored; a short-lived token is minted per caller |
+| Minted token | `{"type": "anthropic_wif", ...}`, `{"type": "openai_wif", ...}`, `{"type": "openrouter_wif", ...}`, `{"type": "gcp_wif", ...}`, `{"type": "doubleword_wif", ...}` or `{"type": "azure_wif", ...}` (below) | No key is stored; a short-lived token is minted per caller |
 
 JSON without a `type` is treated as a stored key (and, if it does not match that schema, used verbatim as the key); a typeless object with a `federation_role_arn` is a mint secret missing its `type` and is rejected rather than used as a key. JSON with a `type` must validate as that type; `static` names the stored-key form explicitly.
 
@@ -328,6 +328,28 @@ On the Google side, all deployment concerns: the workload identity pool provider
 The secret names no policy: Doubleword picks the trust policy in `organization_id` whose issuer, audience and subject pattern match the STS token. The policy's max token TTL (300–3600 s, default 900) sets the access token's lifetime. The exchange always goes to `api.doubleword.ai`, whichever Doubleword host the secret's `host` names. As for `anthropic_wif`, an unreachable endpoint, a 5xx/429 answer or a missed 6 s deadline returns 503.
 
 On the Doubleword side, all deployment concerns: the trust policy's issuer URL is the federation role's account's STS issuer URL, its subject pattern is the token's `sub`, the federation role's IAM ARN (`federation_role_arn`), and its audience is `audience`. Usage is billed to `organization_id`. Disabling or deleting the policy also invalidates the unexpired tokens it issued, including any Portunus still has cached. The federation role's identity policy must allow `sts:GetWebIdentityToken` for `audience`.
+
+#### `azure_wif`
+
+```json
+{
+  "type": "azure_wif",
+  "host": "example.openai.azure.com",
+  "federation_role_arn": "arn:aws:iam::123456789012:role/portunus-fed/projects/example/example-grant@projects.example",
+  "tenant_id": "11111111-1111-4111-8111-111111111111",
+  "client_id": "22222222-2222-4222-8222-222222222222",
+  "scope": "https://cognitiveservices.azure.com/.default",
+  "audience": "api://AzureADTokenExchange"
+}
+```
+
+`scope` and `audience` (defaults shown) are optional. `tenant_id` is the Microsoft Entra tenant id and `client_id` the application (client) id of the app registration or user-assigned managed identity the token acts as; both must be GUIDs (a tenant domain name is not accepted). `scope` is one resource in `<resource>/.default` form; the default covers Azure OpenAI and Azure AI model inference. Steps 1–3 are as for `anthropic_wif`, with the STS token signed with RS256, the only algorithm Entra supports for federated credentials; then Portunus:
+
+4. Requests a token at `https://login.microsoftonline.com/<tenant_id>/oauth2/v2.0/token` (OAuth 2.0 client credentials grant; form-encoded body with `grant_type` `client_credentials`, `client_id`, `client_assertion_type` `urn:ietf:params:oauth:client-assertion-type:jwt-bearer`, `client_assertion`, the STS token, and `scope`) and returns `access_token` with `output_header: "authorization"` and `output_prefix: "Bearer "`. Expiry comes from `expires_in`.
+
+Entra sets the access token's lifetime, typically about an hour, whatever the STS token's. As for `anthropic_wif`, an unreachable endpoint, a 5xx/429 answer or a missed 6 s deadline returns 503.
+
+On the Azure side, all deployment concerns: the identity `client_id` needs a federated identity credential whose issuer is the federation role's account's STS issuer URL, whose subject is the token's `sub`, the federation role's IAM ARN (`federation_role_arn`), and whose audience is `audience`. Entra matches all three exactly, with no wildcards, and allows 20 federated credentials per identity. A new credential can take a few minutes to propagate, during which the request fails with `AADSTS70021`. The identity needs a role on the target resource that permits inference (for Azure OpenAI, `Cognitive Services OpenAI User`). The federation role's identity policy must allow `sts:GetWebIdentityToken` for `audience`.
 
 #### Caching and the federation role
 

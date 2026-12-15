@@ -10,9 +10,10 @@ Minting has two independent parts:
 2. Exchange: trade the JWT for a provider bearer token. Each provider has an
    adapter with the same ``exchange(proof, secret)`` shape.
    :class:`AnthropicTokenExchange`, :class:`OpenAiTokenExchange`,
-   :class:`OpenRouterTokenExchange` and :class:`DoublewordTokenExchange` post
-   the JWT to the provider's token endpoint; :class:`GcpTokenExchange` trades
-   it at Google STS and impersonates a service account with the result.
+   :class:`OpenRouterTokenExchange`, :class:`DoublewordTokenExchange` and
+   :class:`AzureTokenExchange` post the JWT to the provider's token
+   endpoint; :class:`GcpTokenExchange` trades it at Google STS and
+   impersonates a service account with the result.
 
 :class:`TokenMintService` pairs each secret type with its proof and adapter.
 """
@@ -44,6 +45,7 @@ from portunus.exceptions import (
 from portunus.models import (
     AnthropicWifSecret,
     AwsCredentials,
+    AzureWifSecret,
     DoublewordWifSecret,
     GcpWifSecret,
     MintSecretBase,
@@ -82,6 +84,12 @@ OPENROUTER_IDENTITY_TOKEN_SIGNING_ALGORITHM: SigningAlgorithm = "RS256"
 OPENROUTER_IDENTITY_TOKEN_SECONDS = 900
 OPENROUTER_TOKEN_URL = "https://openrouter.ai/api/v1/oauth/token"
 DOUBLEWORD_TOKEN_URL = "https://api.doubleword.ai/oauth/token"
+# {tenant_id} is a GUID (AzureWifSecret), so it cannot alter the URL.
+AZURE_TOKEN_URL = "https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token"
+CLIENT_CREDENTIALS_GRANT_TYPE = "client_credentials"
+JWT_BEARER_CLIENT_ASSERTION_TYPE = (
+    "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+)
 GOOGLE_STS_TOKEN_URL = "https://sts.googleapis.com/v1/token"
 GOOGLE_ACCESS_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token"
 # The only scope the federated token needs: calling generateAccessToken.
@@ -683,6 +691,40 @@ class DoublewordTokenExchange(_HttpTokenExchange):
         return minted
 
 
+class AzureTokenExchange(_HttpTokenExchange):
+    """Exchange adapter for Microsoft Entra's client credentials grant.
+
+    The STS web identity token is the client assertion; Entra accepts it
+    through a federated identity credential on the secret's ``client_id``.
+    """
+
+    @capture_async(name="azure_exchange")
+    async def exchange(self, proof: str, secret: AzureWifSecret) -> MintedToken:
+        """POST the STS web identity token to the tenant's token endpoint.
+
+        Raises:
+            UpstreamServiceError: Transport failure, or an HTTP 5xx or 429
+                response.
+            AuthenticationError: Any other non-200 response, or a response
+                without ``access_token`` and ``expires_in``.
+        """
+        step = "Token request to Microsoft Entra"
+        requested_at = datetime.now(timezone.utc)
+        body = await self._post_json(
+            step,
+            AZURE_TOKEN_URL.format(tenant_id=secret.tenant_id),
+            data={
+                "grant_type": CLIENT_CREDENTIALS_GRANT_TYPE,
+                "client_id": secret.client_id,
+                "client_assertion_type": JWT_BEARER_CLIENT_ASSERTION_TYPE,
+                "client_assertion": proof,
+                "scope": secret.scope,
+            },
+        )
+        token = _parse_response(OAuthTokenResponse, body, step)
+        return token.minted_token(requested_at)
+
+
 class GcpTokenExchange(_HttpTokenExchange):
     """Exchange adapter for Google workload identity federation.
 
@@ -783,6 +825,7 @@ class TokenMintService:
         openai: Optional[OpenAiTokenExchange] = None,
         openrouter: Optional[OpenRouterTokenExchange] = None,
         doubleword: Optional[DoublewordTokenExchange] = None,
+        azure: Optional[AzureTokenExchange] = None,
         federation_config: Optional[FederationConfig] = None,
         boto_session: Optional[AioSession] = None,
     ) -> None:
@@ -795,6 +838,7 @@ class TokenMintService:
         self.openai = openai or OpenAiTokenExchange()
         self.openrouter = openrouter or OpenRouterTokenExchange()
         self.doubleword = doubleword or DoublewordTokenExchange()
+        self.azure = azure or AzureTokenExchange()
         # Each route is typed for its own secret class, which the dict cannot
         # express; mint() looks a route up by the secret's exact type.
         self._routes: dict[type[MintSecretBase], _MintRoute[Any]] = {
@@ -805,6 +849,7 @@ class TokenMintService:
             ),
             GcpWifSecret: _MintRoute(self._web_identity_proof, self.gcp),
             DoublewordWifSecret: _MintRoute(self._web_identity_proof, self.doubleword),
+            AzureWifSecret: _MintRoute(self._web_identity_proof, self.azure),
         }
 
     async def aclose(self) -> None:
@@ -815,7 +860,10 @@ class TokenMintService:
     async def _web_identity_proof(
         self,
         identity: FederationIdentity,
-        secret: AnthropicWifSecret | GcpWifSecret | DoublewordWifSecret,
+        secret: AnthropicWifSecret
+        | GcpWifSecret
+        | DoublewordWifSecret
+        | AzureWifSecret,
     ) -> str:
         return (await self.sts.web_identity_token(identity, secret.audience)).token
 

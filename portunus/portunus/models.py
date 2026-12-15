@@ -721,6 +721,39 @@ class DoublewordWifSecret(MintSecretBase):
     audience: str = Field(default=DOUBLEWORD_API_AUDIENCE, min_length=1)
 
 
+AZURE_TOKEN_EXCHANGE_AUDIENCE = "api://AzureADTokenExchange"
+AZURE_COGNITIVE_SERVICES_SCOPE = "https://cognitiveservices.azure.com/.default"
+
+
+class AzureWifSecret(MintSecretBase):
+    """Mint a Microsoft Entra access token via workload identity federation.
+
+    The federation session requests an RS256-signed STS web identity token
+    for ``audience`` and presents it as the client assertion of an OAuth 2.0
+    client credentials request at
+    ``https://login.microsoftonline.com/<tenant_id>/oauth2/v2.0/token``.
+
+    Attributes:
+        tenant_id: The Entra tenant (directory) id. Only the GUID form is
+            accepted; it is placed in the token URL path.
+        client_id: The application (client) id of the app registration or
+            user-assigned managed identity whose federated identity
+            credential names the federation role.
+        scope: The resource the token is for, as ``<resource>/.default``.
+        audience: The federated identity credential's audience, carried as
+            the token's ``aud``.
+    """
+
+    type: Literal["azure_wif"]
+    tenant_id: str = Field(pattern=UUID_PATTERN)
+    client_id: str = Field(pattern=UUID_PATTERN)
+    # Entra's client credentials grant takes one resource, always as .default.
+    scope: str = Field(
+        default=AZURE_COGNITIVE_SERVICES_SCOPE, pattern=r"^\S+/\.default$"
+    )
+    audience: str = Field(default=AZURE_TOKEN_EXCHANGE_AUDIENCE, min_length=1)
+
+
 # Every secret shape. A new mint provider subclasses MintSecretBase, joins this
 # union, and gets an exchange adapter and a route in
 # services.federation_service.TokenMintService.
@@ -731,6 +764,7 @@ SecretsManagerSecret = Union[
     OpenRouterWifSecret,
     GcpWifSecret,
     DoublewordWifSecret,
+    AzureWifSecret,
 ]
 TypedSecret = Annotated[SecretsManagerSecret, Field(discriminator="type")]
 """SecretsManagerSecret discriminated on ``type``, for validating JSON input."""

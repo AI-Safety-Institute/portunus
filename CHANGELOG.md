@@ -6,9 +6,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 ## [Unreleased]
 
 ### Added
-- `doubleword_wif`, a minted-token secret type. It exchanges the STS web
+- Two minted-token secret types. `doubleword_wif` exchanges the STS web
   identity token at Doubleword's RFC 8693 endpoint for the secret's
-  `organization_id` and `scopes`. See
+  `organization_id` and `scopes`. `azure_wif` presents it to Microsoft Entra
+  as the client assertion of a client credentials request for the secret's
+  `tenant_id`, `client_id` and `scope`. See
   [Secret formats](README.md#secret-formats) and the
   [walkthrough](docs/federation-examples.md).
 
