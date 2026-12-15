@@ -485,7 +485,15 @@ class TestParseSecret:
             parse_secret(json.dumps(data))
 
     @pytest.mark.parametrize(
-        "data", [WIF_SECRET, OPENAI_SECRET, OPENROUTER_SECRET, GCP_SECRET]
+        "data",
+        [
+            WIF_SECRET,
+            OPENAI_SECRET,
+            OPENROUTER_SECRET,
+            GCP_SECRET,
+            DOUBLEWORD_SECRET,
+            AZURE_SECRET,
+        ],
     )
     def test_mint_secrets_take_an_optional_identity_role(self, data: dict):
         without = parse_secret(json.dumps(data))

@@ -2287,16 +2287,26 @@ class TestTokenMintService:
         ``adapters.<provider>.exchange`` records each adapter's calls.
         """
         _, _, anthropic, gcp, openai, openrouter = self._service()
+        minted = MintedToken(token="token", expires_at=NOW + timedelta(minutes=15))
+        doubleword = MagicMock(exchange=AsyncMock(return_value=minted))
+        azure = MagicMock(exchange=AsyncMock(return_value=minted))
         service = TokenMintService(
             sts=StsFederationService(session, FEDERATION_CONFIG),
             anthropic=anthropic,
             gcp=gcp,
             openai=openai,
             openrouter=openrouter,
+            doubleword=doubleword,
+            azure=azure,
             federation_config=FEDERATION_CONFIG,
         )
         adapters = MagicMock(
-            anthropic=anthropic, gcp=gcp, openai=openai, openrouter=openrouter
+            anthropic=anthropic,
+            gcp=gcp,
+            openai=openai,
+            openrouter=openrouter,
+            doubleword=doubleword,
+            azure=azure,
         )
         return service, adapters
 
@@ -2308,6 +2318,8 @@ class TestTokenMintService:
             (_openai_secret, "openai"),
             (_openrouter_secret, "openrouter"),
             (_gcp_secret, "gcp"),
+            (_doubleword_secret, "doubleword"),
+            (_azure_secret, "azure"),
         ],
     )
     async def test_every_mint_type_requests_the_token_as_the_identity_role(
@@ -2344,7 +2356,15 @@ class TestTokenMintService:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        "make_secret", [_secret, _openai_secret, _openrouter_secret, _gcp_secret]
+        "make_secret",
+        [
+            _secret,
+            _openai_secret,
+            _openrouter_secret,
+            _gcp_secret,
+            _doubleword_secret,
+            _azure_secret,
+        ],
     )
     async def test_mint_without_an_identity_role_assumes_only_the_federation_role(
         self, make_secret: Callable[..., MintSecretBase]
