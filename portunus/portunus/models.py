@@ -688,6 +688,72 @@ class GcpWifSecret(MintSecretBase):
     token_lifetime_seconds: int = Field(default=3600, ge=600, le=3600)
 
 
+UUID_PATTERN = r"^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$"
+
+DOUBLEWORD_API_AUDIENCE = "https://api.doubleword.ai/v1"
+DOUBLEWORD_DEFAULT_SCOPES = ["inference", "models:read"]
+
+
+class DoublewordWifSecret(MintSecretBase):
+    """Mint a Doubleword access token via workload identity federation.
+
+    The federation session requests an RS256-signed STS web identity token
+    for ``audience`` and exchanges it at
+    ``https://api.doubleword.ai/oauth/token`` (RFC 8693 token exchange).
+    Doubleword picks the trust policy by matching the token's issuer,
+    audience and subject within ``organization_id``.
+
+    Attributes:
+        organization_id: The Doubleword organization (or personal account)
+            whose trust policy admits the federation role, and which is
+            billed for the token's usage.
+        scopes: Scopes requested for the access token; each must be among the
+            trust policy's allowed scopes.
+        audience: The trust policy's audience, carried as the token's ``aud``.
+    """
+
+    type: Literal["doubleword_wif"]
+    organization_id: str = Field(pattern=UUID_PATTERN)
+    # Sent space-separated, so a scope cannot itself hold whitespace.
+    scopes: list[Annotated[str, Field(pattern=r"^\S+$")]] = Field(
+        default=DOUBLEWORD_DEFAULT_SCOPES, min_length=1
+    )
+    audience: str = Field(default=DOUBLEWORD_API_AUDIENCE, min_length=1)
+
+
+AZURE_TOKEN_EXCHANGE_AUDIENCE = "api://AzureADTokenExchange"
+AZURE_COGNITIVE_SERVICES_SCOPE = "https://cognitiveservices.azure.com/.default"
+
+
+class AzureWifSecret(MintSecretBase):
+    """Mint a Microsoft Entra access token via workload identity federation.
+
+    The federation session requests an RS256-signed STS web identity token
+    for ``audience`` and presents it as the client assertion of an OAuth 2.0
+    client credentials request at
+    ``https://login.microsoftonline.com/<tenant_id>/oauth2/v2.0/token``.
+
+    Attributes:
+        tenant_id: The Entra tenant (directory) id. Only the GUID form is
+            accepted; it is placed in the token URL path.
+        client_id: The application (client) id of the app registration or
+            user-assigned managed identity whose federated identity
+            credential names the federation role.
+        scope: The resource the token is for, as ``<resource>/.default``.
+        audience: The federated identity credential's audience, carried as
+            the token's ``aud``.
+    """
+
+    type: Literal["azure_wif"]
+    tenant_id: str = Field(pattern=UUID_PATTERN)
+    client_id: str = Field(pattern=UUID_PATTERN)
+    # Entra's client credentials grant takes one resource, always as .default.
+    scope: str = Field(
+        default=AZURE_COGNITIVE_SERVICES_SCOPE, pattern=r"^\S+/\.default$"
+    )
+    audience: str = Field(default=AZURE_TOKEN_EXCHANGE_AUDIENCE, min_length=1)
+
+
 # Every secret shape. A new mint provider subclasses MintSecretBase, joins this
 # union, and gets an exchange adapter and a route in
 # services.federation_service.TokenMintService.
@@ -697,6 +763,8 @@ SecretsManagerSecret = Union[
     OpenAiWifSecret,
     OpenRouterWifSecret,
     GcpWifSecret,
+    DoublewordWifSecret,
+    AzureWifSecret,
 ]
 TypedSecret = Annotated[SecretsManagerSecret, Field(discriminator="type")]
 """SecretsManagerSecret discriminated on ``type``, for validating JSON input."""

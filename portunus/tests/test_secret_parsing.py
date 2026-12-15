@@ -7,10 +7,15 @@ import pytest
 
 from portunus.exceptions import AuthenticationError
 from portunus.models import (
+    AZURE_COGNITIVE_SERVICES_SCOPE,
+    AZURE_TOKEN_EXCHANGE_AUDIENCE,
+    DOUBLEWORD_API_AUDIENCE,
     GCP_CLOUD_PLATFORM_SCOPE,
     OPENAI_API_AUDIENCE,
     OPENROUTER_API_AUDIENCE,
     AnthropicWifSecret,
+    AzureWifSecret,
+    DoublewordWifSecret,
     GcpWifSecret,
     OpenAiWifSecret,
     OpenRouterWifSecret,
@@ -53,6 +58,19 @@ GCP_SECRET = {
         "workloadIdentityPools/example-pool/providers/example-provider"
     ),
     "service_account": "example-sa@example-project.iam.gserviceaccount.com",
+}
+DOUBLEWORD_SECRET = {
+    "type": "doubleword_wif",
+    "host": "api.doubleword.ai",
+    "federation_role_arn": ROLE_ARN,
+    "organization_id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+}
+AZURE_SECRET = {
+    "type": "azure_wif",
+    "host": "example.openai.azure.com",
+    "federation_role_arn": ROLE_ARN,
+    "tenant_id": "11111111-1111-4111-8111-111111111111",
+    "client_id": "22222222-2222-4222-8222-222222222222",
 }
 
 
@@ -274,6 +292,124 @@ class TestParseSecret:
         data = {
             k: v for k, v in {**OPENROUTER_SECRET, **changes}.items() if v is not None
         }
+
+        with pytest.raises(AuthenticationError):
+            parse_secret(json.dumps(data))
+
+    def test_doubleword_wif_secret(self):
+        secret = parse_secret(json.dumps(DOUBLEWORD_SECRET))
+
+        assert isinstance(secret, DoublewordWifSecret)
+        assert secret.host == "api.doubleword.ai"
+        assert secret.federation_role_arn == ROLE_ARN
+        assert secret.organization_id == "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+        assert secret.scopes == ["inference", "models:read"]
+        assert secret.audience == DOUBLEWORD_API_AUDIENCE
+
+    def test_doubleword_wif_overrides(self):
+        raw = json.dumps(
+            {
+                **DOUBLEWORD_SECRET,
+                "scopes": ["inference", "batches"],
+                "audience": "https://api.example.com",
+            }
+        )
+
+        secret = parse_secret(raw)
+
+        assert isinstance(secret, DoublewordWifSecret)
+        assert secret.scopes == ["inference", "batches"]
+        assert secret.audience == "https://api.example.com"
+
+    @pytest.mark.parametrize(
+        "extra",
+        [{"federation_policy_id": "fedpol_example"}, {"scope": "inference"}],
+    )
+    def test_doubleword_wif_rejects_unknown_fields(self, extra: dict):
+        with pytest.raises(AuthenticationError, match="invalid fields"):
+            parse_secret(json.dumps({**DOUBLEWORD_SECRET, **extra}))
+
+    @pytest.mark.parametrize(
+        "changes",
+        [
+            {"organization_id": None},
+            {"organization_id": ""},
+            {"organization_id": "org_example"},
+            {"organization_id": "7c9e6679-7425-40de-944b-e07fc1f90ae7&scope=files"},
+            {"scopes": []},
+            {"scopes": "inference"},
+            {"scopes": [""]},
+            {"scopes": ["inference models:read"]},
+            {"host": None},
+            {"federation_role_arn": None},
+            {"audience": ""},
+        ],
+    )
+    def test_doubleword_wif_missing_or_invalid_fields_raise(self, changes: dict):
+        data = {
+            k: v for k, v in {**DOUBLEWORD_SECRET, **changes}.items() if v is not None
+        }
+
+        with pytest.raises(AuthenticationError):
+            parse_secret(json.dumps(data))
+
+    def test_azure_wif_secret(self):
+        secret = parse_secret(json.dumps(AZURE_SECRET))
+
+        assert isinstance(secret, AzureWifSecret)
+        assert secret.host == "example.openai.azure.com"
+        assert secret.federation_role_arn == ROLE_ARN
+        assert secret.tenant_id == "11111111-1111-4111-8111-111111111111"
+        assert secret.client_id == "22222222-2222-4222-8222-222222222222"
+        assert secret.scope == AZURE_COGNITIVE_SERVICES_SCOPE
+        assert AZURE_COGNITIVE_SERVICES_SCOPE == (
+            "https://cognitiveservices.azure.com/.default"
+        )
+        assert secret.audience == AZURE_TOKEN_EXCHANGE_AUDIENCE
+
+    def test_azure_wif_overrides(self):
+        raw = json.dumps(
+            {
+                **AZURE_SECRET,
+                "scope": "https://ai.azure.com/.default",
+                "audience": "api://example",
+            }
+        )
+
+        secret = parse_secret(raw)
+
+        assert isinstance(secret, AzureWifSecret)
+        assert secret.scope == "https://ai.azure.com/.default"
+        assert secret.audience == "api://example"
+
+    @pytest.mark.parametrize(
+        "extra", [{"client_secret": "example"}, {"scopes": ["a/.default"]}]
+    )
+    def test_azure_wif_rejects_unknown_fields(self, extra: dict):
+        with pytest.raises(AuthenticationError, match="invalid fields"):
+            parse_secret(json.dumps({**AZURE_SECRET, **extra}))
+
+    @pytest.mark.parametrize(
+        "changes",
+        [
+            {"tenant_id": None},
+            # Entra also accepts a domain name; only the GUID is allowed in
+            # the token URL.
+            {"tenant_id": "example.onmicrosoft.com"},
+            {"tenant_id": "common"},
+            {"tenant_id": "11111111-1111-4111-8111-111111111111/../other"},
+            {"client_id": None},
+            {"client_id": "example-app"},
+            {"scope": ""},
+            {"scope": "https://cognitiveservices.azure.com"},
+            {"scope": "https://cognitiveservices.azure.com/.default openid"},
+            {"host": None},
+            {"federation_role_arn": None},
+            {"audience": ""},
+        ],
+    )
+    def test_azure_wif_missing_or_invalid_fields_raise(self, changes: dict):
+        data = {k: v for k, v in {**AZURE_SECRET, **changes}.items() if v is not None}
 
         with pytest.raises(AuthenticationError):
             parse_secret(json.dumps(data))
