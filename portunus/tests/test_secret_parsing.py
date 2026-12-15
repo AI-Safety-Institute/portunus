@@ -7,10 +7,12 @@ import pytest
 
 from portunus.exceptions import AuthenticationError
 from portunus.models import (
+    DOUBLEWORD_API_AUDIENCE,
     GCP_CLOUD_PLATFORM_SCOPE,
     OPENAI_API_AUDIENCE,
     OPENROUTER_API_AUDIENCE,
     AnthropicWifSecret,
+    DoublewordWifSecret,
     GcpWifSecret,
     OpenAiWifSecret,
     OpenRouterWifSecret,
@@ -53,6 +55,12 @@ GCP_SECRET = {
         "workloadIdentityPools/example-pool/providers/example-provider"
     ),
     "service_account": "example-sa@example-project.iam.gserviceaccount.com",
+}
+DOUBLEWORD_SECRET = {
+    "type": "doubleword_wif",
+    "host": "api.doubleword.ai",
+    "federation_role_arn": ROLE_ARN,
+    "organization_id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
 }
 
 
@@ -273,6 +281,63 @@ class TestParseSecret:
     def test_openrouter_wif_missing_or_invalid_fields_raise(self, changes: dict):
         data = {
             k: v for k, v in {**OPENROUTER_SECRET, **changes}.items() if v is not None
+        }
+
+        with pytest.raises(AuthenticationError):
+            parse_secret(json.dumps(data))
+
+    def test_doubleword_wif_secret(self):
+        secret = parse_secret(json.dumps(DOUBLEWORD_SECRET))
+
+        assert isinstance(secret, DoublewordWifSecret)
+        assert secret.host == "api.doubleword.ai"
+        assert secret.federation_role_arn == ROLE_ARN
+        assert secret.organization_id == "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+        assert secret.scopes == ["inference", "models:read"]
+        assert secret.audience == DOUBLEWORD_API_AUDIENCE
+
+    def test_doubleword_wif_overrides(self):
+        raw = json.dumps(
+            {
+                **DOUBLEWORD_SECRET,
+                "scopes": ["inference", "batches"],
+                "audience": "https://api.example.com",
+            }
+        )
+
+        secret = parse_secret(raw)
+
+        assert isinstance(secret, DoublewordWifSecret)
+        assert secret.scopes == ["inference", "batches"]
+        assert secret.audience == "https://api.example.com"
+
+    @pytest.mark.parametrize(
+        "extra",
+        [{"federation_policy_id": "fedpol_example"}, {"scope": "inference"}],
+    )
+    def test_doubleword_wif_rejects_unknown_fields(self, extra: dict):
+        with pytest.raises(AuthenticationError, match="invalid fields"):
+            parse_secret(json.dumps({**DOUBLEWORD_SECRET, **extra}))
+
+    @pytest.mark.parametrize(
+        "changes",
+        [
+            {"organization_id": None},
+            {"organization_id": ""},
+            {"organization_id": "org_example"},
+            {"organization_id": "7c9e6679-7425-40de-944b-e07fc1f90ae7&scope=files"},
+            {"scopes": []},
+            {"scopes": "inference"},
+            {"scopes": [""]},
+            {"scopes": ["inference models:read"]},
+            {"host": None},
+            {"federation_role_arn": None},
+            {"audience": ""},
+        ],
+    )
+    def test_doubleword_wif_missing_or_invalid_fields_raise(self, changes: dict):
+        data = {
+            k: v for k, v in {**DOUBLEWORD_SECRET, **changes}.items() if v is not None
         }
 
         with pytest.raises(AuthenticationError):

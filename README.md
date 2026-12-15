@@ -15,7 +15,7 @@ It consists of two main components:
     - Secrets can be stored in three formats (see [Secret formats](#secret-formats)):
       - **Plaintext**: `"sk-1234567890abcdef"` (works with any proxy target)
       - **JSON with target validation**: `{"secret":"sk-1234567890abcdef","host":"api.openai.com"}` (only works with matching proxy target)
-      - **Minted token**: `{"type":"anthropic_wif", ...}`, `{"type":"openai_wif", ...}`, `{"type":"openrouter_wif", ...}` or `{"type":"gcp_wif", ...}` (no key is stored; Portunus mints a short-lived token per caller)
+      - **Minted token**: `{"type":"anthropic_wif", ...}`, `{"type":"openai_wif", ...}`, `{"type":"openrouter_wif", ...}`, `{"type":"gcp_wif", ...}` or `{"type":"doubleword_wif", ...}` (no key is stored; Portunus mints a short-lived token per caller)
   - If successful, Portunus returns the real API key to the Envoy instance
   - The filter swaps the original authorization payload for the real API key (in the header named by the `/authorise` response, or `API_KEY_HEADER` by default), removing the inbound credential headers other than that one, before allowing the request to proceed. Every other header is forwarded untouched, except `x-aisi-tags` (see [Request tags](#request-tags))
   - If any of the above fails, the connection is terminated and an appropriate response is sent to the client
@@ -213,7 +213,7 @@ A secret referenced by a payload is one of:
 |---|---|---|
 | Plaintext | `sk-1234567890abcdef` | Used as the key for any target |
 | Stored key with target check | `{"secret": "sk-...", "host": "api.example.com"}` | Used only when the proxy's target matches `host` |
-| Minted token | `{"type": "anthropic_wif", ...}`, `{"type": "openai_wif", ...}`, `{"type": "openrouter_wif", ...}` or `{"type": "gcp_wif", ...}` (below) | No key is stored; a short-lived token is minted per caller |
+| Minted token | `{"type": "anthropic_wif", ...}`, `{"type": "openai_wif", ...}`, `{"type": "openrouter_wif", ...}`, `{"type": "gcp_wif", ...}` or `{"type": "doubleword_wif", ...}` (below) | No key is stored; a short-lived token is minted per caller |
 
 JSON without a `type` is treated as a stored key (and, if it does not match that schema, used verbatim as the key); a typeless object with a `federation_role_arn` is a mint secret missing its `type` and is rejected rather than used as a key. JSON with a `type` must validate as that type; `static` names the stored-key form explicitly.
 
@@ -307,6 +307,27 @@ On the OpenRouter side, all deployment concerns: workload identity federation is
 As for `anthropic_wif`, an unreachable Google endpoint, a 5xx/429 answer or a missed 6 s deadline returns 503.
 
 On the Google side, all deployment concerns: the workload identity pool provider is an OIDC provider whose issuer is the federation role's account's STS issuer URL and whose allowed audience is the provider's own resource name, the secret's `audience`. The token's `sub` is the federation role's IAM ARN including its path (`federation_role_arn`), so the attribute mapping derives `google.subject` from `assertion.sub` with an `extract` that keeps it within Google's 127-character subject limit, and the attribute condition matches the role path prefix. The service account must grant `roles/iam.workloadIdentityUser` to the pool principal the mapping produces. The federation role's identity policy must allow `sts:GetWebIdentityToken` for `audience`, as for the other minted types.
+
+#### `doubleword_wif`
+
+```json
+{
+  "type": "doubleword_wif",
+  "host": "api.doubleword.ai",
+  "federation_role_arn": "arn:aws:iam::123456789012:role/portunus-fed/projects/example/example-grant@projects.example",
+  "organization_id": "00000000-0000-4000-8000-000000000000",
+  "scopes": ["inference", "models:read"],
+  "audience": "https://api.doubleword.ai/v1"
+}
+```
+
+`scopes` and `audience` (defaults shown) are optional. `organization_id` is the UUID of the Doubleword organization (or personal account) that owns the trust policy; `audience` must equal that policy's audience, and each of `scopes` must be among its allowed scopes. Steps 1–3 are as for `anthropic_wif` (RS256, 15 minutes); then Portunus:
+
+4. Exchanges the token at `https://api.doubleword.ai/oauth/token` (RFC 8693 token exchange; form-encoded body with `grant_type` `urn:ietf:params:oauth:grant-type:token-exchange`, `subject_token_type` `urn:ietf:params:oauth:token-type:jwt`, `subject_token`, `organization_id` and `scope`, the scopes joined by spaces) and returns `access_token` with `output_header: "authorization"` and `output_prefix: "Bearer "`. Expiry comes from `expires_in`, or from the access token's own `exp` claim when the response has no `expires_in` (the access token is a JWT, and Doubleword documents no other response field).
+
+The secret names no policy: Doubleword picks the trust policy in `organization_id` whose issuer, audience and subject pattern match the STS token. The policy's max token TTL (300–3600 s, default 900) sets the access token's lifetime. The exchange always goes to `api.doubleword.ai`, whichever Doubleword host the secret's `host` names. As for `anthropic_wif`, an unreachable endpoint, a 5xx/429 answer or a missed 6 s deadline returns 503.
+
+On the Doubleword side, all deployment concerns: the trust policy's issuer URL is the federation role's account's STS issuer URL, its subject pattern is the token's `sub`, the federation role's IAM ARN (`federation_role_arn`), and its audience is `audience`. Usage is billed to `organization_id`. Disabling or deleting the policy also invalidates the unexpired tokens it issued, including any Portunus still has cached. The federation role's identity policy must allow `sts:GetWebIdentityToken` for `audience`.
 
 #### Caching and the federation role
 
