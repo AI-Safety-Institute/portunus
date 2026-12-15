@@ -58,6 +58,7 @@ One template serves every lab. Only `ProviderAudience` changes:
 | OpenAI | `https://api.openai.com/v1` |
 | OpenRouter | `https://openrouter.ai/api/v1` |
 | Google Cloud | The pool provider's resource name, `//iam.googleapis.com/projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>` |
+| Doubleword | `https://api.doubleword.ai/v1` |
 
 The template's three policies do the following:
 
@@ -331,10 +332,49 @@ curl "https://vertex.proxy.example.org/v1/projects/example-project/locations/glo
   -d '{"contents": [{"role": "user", "parts": [{"text": "ping"}]}]}'
 ```
 
+## Doubleword
+
+**Register.** In the Doubleword Console, switch to the organization, go to
+Auth → Workload Identity → Create policy, and choose the AWS preset:
+
+- Issuer URL: the token issuer URL
+- Audience: `https://api.doubleword.ai/v1`
+- Subject pattern: the role ARN
+- Allowed scopes: at least the scopes the secret requests (`inference` and
+  `models:read` unless the secret sets `scopes`)
+
+Copy the organization ID from the "Exchange a workload OIDC token" panel. The
+secret names the organization, not the policy: Doubleword picks the policy
+that matches the JWT.
+
+Tokens last as long as the policy's max token TTL, 5 to 60 minutes (15 by
+default). Disabling the policy also revokes the tokens it issued.
+
+<details><summary>Config secret</summary>
+
+```json
+{
+  "type": "doubleword_wif",
+  "host": "api.doubleword.ai",
+  "federation_role_arn": "arn:aws:iam::123456789012:role/portunus-fed/teams/example-team/portunus-fed-example-grant@teams.example-team",
+  "organization_id": "9b2d7f4e-1c3a-4e5b-8d6f-0a9b8c7d6e5f"
+}
+```
+
+To request other scopes, add `"scopes": ["inference", "batches", "files"]`.
+
+</details>
+
+```bash
+curl https://doubleword.proxy.example.org/v1/chat/completions \
+  -H "authorization: Bearer $PAYLOAD" -H "content-type: application/json" \
+  -d '{"model": "<model>", "messages": [{"role": "user", "content": "ping"}]}'
+```
+
 ## Reference
 
-| | Anthropic | OpenAI | OpenRouter | Google Cloud |
-|---|---|---|---|---|
-| JWT | RS256, 900 s | ES384, 1800 s | RS256, 900 s | RS256, 900 s |
-| Lab-side object | Federation rule | Provider + `sub` mapping | Issuer + policy | Pool provider + service account binding |
-| Token lifetime | ≤ 30 min | 30 min | ≤ 15 min | 10–60 min |
+| | Anthropic | OpenAI | OpenRouter | Google Cloud | Doubleword |
+|---|---|---|---|---|---|
+| JWT | RS256, 900 s | ES384, 1800 s | RS256, 900 s | RS256, 900 s | RS256, 900 s |
+| Lab-side object | Federation rule | Provider + `sub` mapping | Issuer + policy | Pool provider + service account binding | Trust policy |
+| Token lifetime | ≤ 30 min | 30 min | ≤ 15 min | 10–60 min | 5–60 min |
