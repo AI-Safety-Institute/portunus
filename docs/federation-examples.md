@@ -59,6 +59,7 @@ One template serves every lab. Only `ProviderAudience` changes:
 | OpenRouter | `https://openrouter.ai/api/v1` |
 | Google Cloud | The pool provider's resource name, `//iam.googleapis.com/projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>` |
 | Doubleword | `https://api.doubleword.ai/v1` |
+| Azure | `api://AzureADTokenExchange` |
 
 The template's three policies do the following:
 
@@ -371,10 +372,74 @@ curl https://doubleword.proxy.example.org/v1/chat/completions \
   -d '{"model": "<model>", "messages": [{"role": "user", "content": "ping"}]}'
 ```
 
+## Azure
+
+**Register.** Create an identity for the grant in the Entra tenant: a
+user-assigned managed identity, or an app registration. Give it a federated
+identity credential with:
+
+- Issuer: the token issuer URL
+- Subject: the role ARN
+- Audience: `api://AzureADTokenExchange`
+
+Then assign the identity a role that allows inference on the Azure resource,
+such as `Cognitive Services OpenAI User` on an Azure OpenAI resource.
+
+Entra matches issuer, subject and audience exactly, with no wildcards, and an
+identity holds at most 20 federated credentials. A new credential takes a few
+minutes to propagate. Until then requests fail with `AADSTS70021`.
+
+Tokens last about an hour. Entra sets the lifetime.
+
+<details><summary>az</summary>
+
+```bash
+az identity create --name example-grant --resource-group example-rg
+
+az identity federated-credential create --name portunus-fed-example-grant \
+  --identity-name example-grant --resource-group example-rg \
+  --issuer "https://<uuid>.tokens.sts.global.api.aws" \
+  --subject "arn:aws:iam::123456789012:role/portunus-fed/teams/example-team/portunus-fed-example-grant@teams.example-team" \
+  --audiences api://AzureADTokenExchange
+
+az role assignment create --role "Cognitive Services OpenAI User" \
+  --assignee-object-id "$(az identity show --name example-grant --resource-group example-rg --query principalId -o tsv)" \
+  --assignee-principal-type ServicePrincipal \
+  --scope "$(az cognitiveservices account show --name example --resource-group example-rg --query id -o tsv)"
+```
+
+The secret's `client_id` is the identity's `clientId`, and `tenant_id` its
+`tenantId`. Both are in the output of `az identity show`.
+
+</details>
+
+<details><summary>Config secret</summary>
+
+```json
+{
+  "type": "azure_wif",
+  "host": "example.openai.azure.com",
+  "federation_role_arn": "arn:aws:iam::123456789012:role/portunus-fed/teams/example-team/portunus-fed-example-grant@teams.example-team",
+  "tenant_id": "4d8f2a1b-6c3e-4f5a-9b7d-1e2f3a4b5c6d",
+  "client_id": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+}
+```
+
+The token is requested for `https://cognitiveservices.azure.com/.default`. Set
+`"scope"` for a resource that expects another.
+
+</details>
+
+```bash
+curl https://azure.proxy.example.org/openai/v1/chat/completions \
+  -H "authorization: Bearer $PAYLOAD" -H "content-type: application/json" \
+  -d '{"model": "<deployment>", "messages": [{"role": "user", "content": "ping"}]}'
+```
+
 ## Reference
 
-| | Anthropic | OpenAI | OpenRouter | Google Cloud | Doubleword |
-|---|---|---|---|---|---|
-| JWT | RS256, 900 s | ES384, 1800 s | RS256, 900 s | RS256, 900 s | RS256, 900 s |
-| Lab-side object | Federation rule | Provider + `sub` mapping | Issuer + policy | Pool provider + service account binding | Trust policy |
-| Token lifetime | ≤ 30 min | 30 min | ≤ 15 min | 10–60 min | 5–60 min |
+| | Anthropic | OpenAI | OpenRouter | Google Cloud | Doubleword | Azure |
+|---|---|---|---|---|---|---|
+| JWT | RS256, 900 s | ES384, 1800 s | RS256, 900 s | RS256, 900 s | RS256, 900 s | RS256, 900 s |
+| Lab-side object | Federation rule | Provider + `sub` mapping | Issuer + policy | Pool provider + service account binding | Trust policy | Federated identity credential + role assignment |
+| Token lifetime | ≤ 30 min | 30 min | ≤ 15 min | 10–60 min | 5–60 min | About 60 min |
