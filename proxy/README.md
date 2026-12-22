@@ -135,6 +135,19 @@ The entrypoint refuses to start Envoy other than 1.38.x (`EXPECTED_ENVOY_MINOR`)
 older versions boot this config but can crash on shutdown with an audit stream
 in flight.
 
+### TLS to the target
+
+| Environment variable | Default | Setting |
+| --- | --- | --- |
+| `TARGET_HOST_TLS_MAX_VERSION` | `TLSv1_3` | Highest TLS version offered to the target |
+| `TARGET_HOST_ECDH_CURVES` | `X25519,P-256,P-384` | Curves offered to the target; replaces Envoy's default list |
+
+Envoy's own client defaults (TLS 1.2 at most, no P-384) fail the handshake
+with a target whose certificate has a P-384 key. Both settings also apply to
+the WebSocket target. Setting `TARGET_HOST_TRANSPORT_SOCKET` or
+`WS_TARGET_HOST_TRANSPORT_SOCKET` yourself replaces that target's whole block,
+including these two settings.
+
 ### Terminating TLS at the proxy
 
 By default the proxy listener is plain HTTP and TLS is expected to terminate in
