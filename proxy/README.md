@@ -69,6 +69,18 @@ Limits per Envoy process:
 | `TARGET_MAX_REQUESTS` | `1024` | Active upstream HTTP requests |
 | `TARGET_MAX_PENDING_REQUESTS` | `1024` | Requests waiting for a connection-pool slot |
 
+### TLS to the target
+
+| Environment variable | Default | Setting |
+| --- | --- | --- |
+| `TARGET_HOST_TLS_MAX_VERSION` | `TLSv1_3` | Highest TLS version offered to the target |
+| `TARGET_HOST_ECDH_CURVES` | `X25519,P-256,P-384` | Curves offered to the target; replaces Envoy's default list |
+
+Envoy's own client defaults (TLS 1.2 at most, no P-384) fail the handshake
+with a target whose certificate has a P-384 key. Setting
+`TARGET_HOST_TRANSPORT_SOCKET` yourself replaces the whole block, including
+these two settings.
+
 ### Terminating TLS at the proxy
 
 By default the proxy listener is plain HTTP and TLS is expected to terminate in

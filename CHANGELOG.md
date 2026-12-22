@@ -5,6 +5,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-22
+
+### Changed
+- The proxy offers TLS 1.3 and the P-384 curve to the target. Envoy's client
+  defaults (TLS 1.2 at most, X25519 and P-256) fail the handshake with a
+  certificate that has a P-384 key, which `api.anthropic.com` is moving to.
+  Override with `TARGET_HOST_TLS_MAX_VERSION` and `TARGET_HOST_ECDH_CURVES`.
+
 ## [0.13.0] - 2026-11-18
 
 ### Security
@@ -324,7 +332,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 - Full unit and integration test suite.
 - ARN parsing utilities for principal identity extraction.
 
-[Unreleased]: https://github.com/AI-Safety-Institute/portunus/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/AI-Safety-Institute/portunus/compare/v0.13.1...HEAD
+[0.13.1]: https://github.com/AI-Safety-Institute/portunus/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/AI-Safety-Institute/portunus/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/AI-Safety-Institute/portunus/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/AI-Safety-Institute/portunus/compare/v0.10.0...v0.11.0
