@@ -20,6 +20,19 @@ export CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-""}
 # Loopback-only Envoy admin port, substituted into envoy.yaml; the SIGTERM
 # drain orchestration at the bottom of this script drives it.
 export ADMIN_PORT=${ADMIN_PORT:-9901}
+# TLS settings for the connection to the target. Anthropic's certificates
+# are moving to P-384 keys. Envoy's client defaults (TLS 1.2 only,
+# curves X25519 and P-256) fail the handshake with a P-384 key. Each setting
+# below fixes that on its own:
+# - TARGET_HOST_TLS_MAX_VERSION lets Envoy negotiate TLS 1.3, which accepts a
+#   P-384 key whatever the curve list says. Anthropic asked for this setting
+#   and will later require TLS 1.3. It raises the maximum only, so a target
+#   that speaks only TLS 1.2 still works.
+# - TARGET_HOST_ECDH_CURVES adds P-384 for a target that speaks only TLS 1.2.
+#   This explicit curve list replaces Envoy's default list, so it repeats
+#   X25519 and P-256.
+export TARGET_HOST_TLS_MAX_VERSION=${TARGET_HOST_TLS_MAX_VERSION:-TLSv1_3}
+export TARGET_HOST_ECDH_CURVES=${TARGET_HOST_ECDH_CURVES:-"X25519,P-256,P-384"}
 
 # TARGET_HOST_HTTP2_OPTIONS
 if [ -z "$TARGET_HOST_HTTP2_OPTIONS" ]; then
@@ -48,6 +61,9 @@ typed_config:
   "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
   sni: $TARGET_HOST
   common_tls_context:
+    tls_params:
+      tls_maximum_protocol_version: $TARGET_HOST_TLS_MAX_VERSION
+      ecdh_curves: [$TARGET_HOST_ECDH_CURVES]
     validation_context:
       trusted_ca:
         filename: /etc/ssl/certs/ca-certificates.crt

@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Changed
+- The proxy offers TLS 1.3 and the P-384 curve to the target. Envoy's client
+  defaults (TLS 1.2 at most, X25519 and P-256) fail the handshake with a
+  certificate that has a P-384 key, which `api.anthropic.com` is moving to.
+  Override with `TARGET_HOST_TLS_MAX_VERSION` and `TARGET_HOST_ECDH_CURVES`.
+
 ## [0.13.0] - 2026-11-18
 
 ### Security
